@@ -1,0 +1,62 @@
+name: RustDesk Tailscale RDP
+
+on:
+  workflow_dispatch:
+
+jobs:
+  rdp:
+    runs-on: windows-latest
+    timeout-minutes: 360
+
+    steps:
+      - name: Connect to Tailscale
+        uses: tailscale/github-action@v4
+        with:
+          authkey: ${{ secrets.TAILSCALE_AUTHKEY }}
+
+      - name: Install RustDesk
+        shell: powershell
+        run: |
+          $url = "https://github.com"
+          Invoke-WebRequest -Uri $url -OutFile "rustdesk.exe"
+          Start-Process -FilePath ".\rustdesk.exe" -ArgumentList "--silent-install" -Wait
+          Start-Sleep -Seconds 20
+
+      - name: Configure RustDesk & Firewall
+        shell: powershell
+        run: |
+          New-NetFirewallRule -DisplayName "RustDesk" -Direction Inbound -Program "C:\Program Files\RustDesk\rustdesk.exe" -Action Allow -ErrorAction SilentlyContinue
+          
+          $rustdesk = "C:\Program Files\RustDesk\rustdesk.exe"
+          & $rustdesk --password "${{ secrets.RUSTDESK_PASSWORD }}"
+          
+          $paths = @(
+            "$env:APPDATA\RustDesk\config",
+            "C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config"
+          )
+          foreach ($dir in $paths) {
+            if (!(Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+            Set-Content -Path "$dir\RustDesk2.toml" -Value "direct-server = 'Y'"
+          }
+          
+          if (Get-Service -Name "RustDesk" -ErrorAction SilentlyContinue) {
+            Restart-Service -Name "RustDesk" -Force
+          }
+          Start-Sleep -Seconds 5
+
+      - name: Get Connection IP
+        shell: powershell
+        run: |
+          $tsIP = (tailscale ip -4)
+          Write-Host "==================================================" -ForegroundColor Green
+          Write-Host "Tailscale IP : $tsIP" -ForegroundColor Cyan
+          Write-Host "Password     : Use your RUSTDESK_PASSWORD secret" -ForegroundColor Cyan
+          Write-Host "==================================================" -ForegroundColor Green
+
+      - name: Keep Alive
+        shell: powershell
+        run: |
+          while ($true) {
+            Start-Sleep -Seconds 60
+          }
+          
